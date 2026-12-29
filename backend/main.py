@@ -3,10 +3,10 @@ import os
 import time
 import sqlite3
 import logging
-
+from rate_limiter import check_rate_limit
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -264,7 +264,10 @@ def example_questions():
     }
 
 
-@app.post("/api/query")
+@app.post(
+    "/api/query",
+    dependencies=[Depends(check_rate_limit)]
+)
 def process_query(request: QueryRequest):
 
     question = request.question.strip()
