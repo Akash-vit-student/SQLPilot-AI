@@ -115,23 +115,36 @@ def sqlite_authorizer(
     action, arg1, arg2, database_name, trigger_name
 ):
 
+    # Allow SELECT operations
     if action == sqlite3.SQLITE_SELECT:
         return sqlite3.SQLITE_OK
 
+    # Validate database reads
     if action == sqlite3.SQLITE_READ:
 
         table = (arg1 or "").lower()
         column = (arg2 or "").lower()
 
-        if (
-            database_name == "main"
-            and table in ALLOWED_TABLES
-            and column != "email"
-        ):
+        # Block unauthorized tables
+        if table not in ALLOWED_TABLES:
+            return sqlite3.SQLITE_DENY
+
+        # Block restricted customer information
+        if column == "email":
+            return sqlite3.SQLITE_DENY
+
+        # FIX: Allow SQLite internal table-level reads
+        # Required for COUNT(*) and optimized queries
+        if database_name is None and column == "":
+            return sqlite3.SQLITE_OK
+
+        # Allow normal reads from the main database
+        if database_name == "main":
             return sqlite3.SQLITE_OK
 
         return sqlite3.SQLITE_DENY
 
+    # Validate SQL functions
     if action == sqlite3.SQLITE_FUNCTION:
 
         function_name = (arg2 or "").lower()
@@ -141,6 +154,7 @@ def sqlite_authorizer(
 
         return sqlite3.SQLITE_DENY
 
+    # Block every other database operation
     return sqlite3.SQLITE_DENY
 
 
@@ -158,20 +172,25 @@ def execute_safe_query(sql):
         timeout=2
     )) as conn:
 
+        # Enable read-only protection
         conn.execute("PRAGMA query_only = ON")
 
+        # Limit maximum data size
         conn.setlimit(
             sqlite3.SQLITE_LIMIT_LENGTH,
             1000000
         )
 
+        # Limit SQL statement size
         conn.setlimit(
             sqlite3.SQLITE_LIMIT_SQL_LENGTH,
             20000
         )
 
+        # Apply security authorization
         conn.set_authorizer(sqlite_authorizer)
 
+        # Protect against long-running queries
         def timeout_handler():
 
             elapsed = time.monotonic() - start_time
@@ -194,6 +213,7 @@ def execute_safe_query(sql):
                 for description in cursor.description
             ]
 
+            # Fetch one additional row to detect truncation
             rows = cursor.fetchmany(MAX_ROWS + 1)
 
             truncated = len(rows) > MAX_ROWS
@@ -266,6 +286,21 @@ if __name__ == "__main__":
     print("\nRows:", result["row_count"])
     print("Execution time:", result["execution_time_ms"], "ms")
     print("Security status:", result["security_status"])
+
+    # Additional COUNT(*) verification
+    count_result = execute_safe_query(
+        "SELECT COUNT(*) AS total_customers FROM customers"
+    )
+
+    print("\nTotal customers:", count_result["rows"][0][0])
+
+    # Additional result limit verification
+    limit_result = execute_safe_query(
+        "SELECT order_id FROM orders"
+    )
+
+    print("Result limit:", limit_result["row_count"])
+    print("Truncated:", limit_result["truncated"])
 
     print("\nSUCCESS: SQL safety engine working!")
     print("=" * 60)
