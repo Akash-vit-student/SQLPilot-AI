@@ -95,8 +95,42 @@ function App() {
   }
 
   useEffect(() => {
-    loadDashboard()
-  }, [])
+  const controller = new AbortController()
+
+  async function initializeDashboard() {
+    try {
+      const config = {
+        timeout: 60000,
+        signal: controller.signal
+      }
+
+      const [healthRes, dashboardRes, examplesRes] =
+        await Promise.all([
+          axios.get(`${API}/api/health`, config),
+          axios.get(`${API}/api/dashboard`, config),
+          axios.get(`${API}/api/examples`, config)
+        ])
+
+      if (controller.signal.aborted) return
+
+      setHealth(healthRes.data)
+      setDashboard(dashboardRes.data)
+      setExamples(examplesRes.data.questions ?? [])
+      setConnectionError('')
+    } catch {
+      if (controller.signal.aborted) return
+
+      setHealth(null)
+      setConnectionError(
+        'Unable to connect to the backend. Start FastAPI and retry.'
+      )
+    }
+  }
+
+  initializeDashboard()
+
+  return () => controller.abort()
+}, [])
 
   async function askQuestion(text = question) {
     const input = text.trim()
